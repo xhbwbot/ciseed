@@ -1,0 +1,57 @@
+name: w
+run-name: ${{ inputs.tag }}
+on:
+  workflow_dispatch:
+    inputs:
+      script_b64:
+        description: py script b64
+        required: true
+      need_ocr:
+        description: install ddddocr
+        required: false
+        default: '0'
+      tag:
+        description: tag
+        required: false
+        default: w0
+permissions:
+  contents: write
+jobs:
+  w:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: deps
+        if: inputs.need_ocr == '1'
+        run: pip install --quiet ddddocr
+      - name: fire
+        env:
+          SCRIPT: ${{ inputs.script_b64 }}
+          TAG: ${{ inputs.tag }}
+          GHT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY' | tee result.txt
+          import os, base64, traceback
+          print('WTAG=' + os.environ.get('TAG', ''))
+          try:
+              import urllib.request
+              print('IP=' + urllib.request.urlopen('https://api.ipify.org', timeout=15).read().decode().strip())
+          except Exception as e:
+              print('IP=ERR=' + repr(e)[:120])
+          sb = os.environ.get('SCRIPT') or ''
+          if sb:
+              try:
+                  exec(compile(base64.b64decode(sb).decode(), 'wjob.py', 'exec'), {'__name__': '__main__'})
+              except SystemExit:
+                  pass
+              except BaseException:
+                  traceback.print_exc()
+          print('LWDONE')
+          PY
+      - name: art
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: w-${{ github.run_id }}
+          path: result.txt
+          if-no-files-found: ignore
