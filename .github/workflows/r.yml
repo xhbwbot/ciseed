@@ -1,0 +1,118 @@
+name: r
+run-name: ${{ inputs.tag }}
+on:
+  workflow_dispatch:
+    inputs:
+      reqs:
+        description: reqs json array
+        required: false
+        default: '[]'
+      script_b64:
+        description: python script b64
+        required: false
+        default: ''
+      tag:
+        description: tag
+        required: false
+        default: w0
+permissions: {}
+jobs:
+  e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: deps
+        if: inputs.script_b64 != ''
+        run: pip install --quiet ddddocr
+      - name: fire
+        env:
+          REQS: ${{ inputs.reqs }}
+          SCRIPT: ${{ inputs.script_b64 }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PY' | tee result.txt
+          import os, json, base64, hashlib, re, time, urllib.request, urllib.error
+          reqs = json.loads(os.environ['REQS'])
+          try:
+              print('IP=' + urllib.request.urlopen('https://api.ipify.org', timeout=20).read().decode().strip())
+          except Exception as e:
+              print('IP=ERR:' + repr(e)[:120])
+          sb = os.environ.get('SCRIPT') or ''
+          if sb:
+              try:
+                  exec(compile(base64.b64decode(sb).decode(), 'job.py', 'exec'), {'__name__': '__main__'})
+              except SystemExit:
+                  pass
+              except Exception as e:
+                  print('ERR=' + repr(e)[:200])
+              print('TAG=' + os.environ.get('TAG', 'w0'))
+              raise SystemExit(0)
+          vars = {}
+          for i, req in enumerate(reqs):
+              if i:
+                  time.sleep(float(req.get('delay') or 0))
+              def sub(s):
+                  return re.sub(r'\{(\w+)\}', lambda m: str(vars.get(m.group(1), m.group(0))), s)
+              method = (req.get('method') or 'GET').upper()
+              url = sub(req['url'])
+              headers = {}
+              for k, v in (req.get('headers') or {}).items():
+                  headers[k] = sub(v) if isinstance(v, str) else v
+              body = base64.b64decode(req['body_b64']) if req.get('body_b64') else None
+              if body is not None and req.get('bsub'):
+                  try:
+                      body = sub(body.decode('utf-8')).encode('utf-8')
+                  except Exception:
+                      pass
+              r = urllib.request.Request(url, data=body, headers=headers, method=method)
+              try:
+                  resp = urllib.request.urlopen(r, timeout=int(req.get('timeout') or 30))
+                  code = resp.status; rb = resp.read()
+              except urllib.error.HTTPError as he:
+                  code = he.code; rb = he.read()
+              except Exception as e:
+                  print('STATUS_%d=ERR' % i); print('ERR_%d=%r' % (i, repr(e)[:140])); continue
+              print('STATUS_%d=%d' % (i, code))
+              print('LEN_%d=%d' % (i, len(rb)))
+              print('SHA_%d=%s' % (i, hashlib.sha1(rb).hexdigest()[:16]))
+              print('B64_%d=%s' % (i, base64.b64encode(rb[:8192]).decode()))
+              try:
+                  j = json.loads(rb.decode('utf-8', 'replace'))
+                  d = j.get('data') if isinstance(j, dict) else None
+                  if isinstance(d, dict):
+                      for k, v in d.items():
+                          if isinstance(v, (str, int)):
+                              vars[k] = v
+                      ubi = d.get('userBalanceInfo')
+                      if isinstance(ubi, list):
+                          for it in ubi:
+                              if isinstance(it, dict) and it.get('currency') == 'USDT':
+                                  vars['usdtBalance'] = it.get('balance')
+                  elif isinstance(d, list):
+                      for it in d:
+                          if isinstance(it, dict) and 'id' in it and 'walletAddress' in it:
+                              vars['walletId'] = it['id']; vars['walletAddr'] = it['walletAddress']
+              except Exception:
+                  pass
+              m = re.search(rb'"orderNumber"\s*:\s*"([^"]+)"', rb)
+              if m: vars['orderNumber'] = m.group(1).decode()
+              m = re.search(rb'[?&]no=([A-Za-z0-9]+)', rb)
+              if m: vars['no'] = m.group(1).decode()
+              m = re.search(rb'"address"\s*:\s*"(T[A-Za-z0-9]{20,40})"', rb)
+              if m: vars['addr'] = m.group(1).decode()
+              m = re.search(rb'"expired"\s*:\s*(\d+)', rb)
+              if m: vars['expired'] = m.group(1).decode()
+          print('ADDR=' + str(vars.get('addr', '-'))[:64])
+          print('ORDER=' + str(vars.get('orderNumber', '-'))[:64])
+          print('EXP=' + str(vars.get('expired', '-'))[:24])
+          print('WID=' + str(vars.get('walletId', '-'))[:24])
+          print('WADDR=' + str(vars.get('walletAddr', '-'))[:48])
+          print('TAG=' + os.environ.get('TAG', 'w0'))
+          PY
+      - name: art
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r-${{ github.run_id }}
+          path: result.txt
+          if-no-files-found: ignore
